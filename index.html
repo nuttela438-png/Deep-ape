@@ -67,6 +67,7 @@ function game(THREE,hands,face){
     m.position.set(x,y,z);scene.add(m);return m;
   }
   mesh(new THREE.BoxGeometry(40,.2,40),0x26332f,0,-.1,0);
+  scene.add(new THREE.GridHelper(40,40,0x7fa596,0x7fa596));
   const walls=[];
   function wall(x,z,w,d){mesh(new THREE.BoxGeometry(w,3,d),0x46564f,x,1.5,z);walls.push({x,z,w:w/2,d:d/2})}
   wall(0,-20,40,1);wall(0,20,40,1);wall(-20,0,1,40);wall(20,0,1,40);
@@ -85,6 +86,7 @@ function game(THREE,hands,face){
   const me=new THREE.Vector3(0,0,15);
   let speed=0,yaw=0,turn=0,neutral=null,headX=0,score=0,time=0,over=false,last=performance.now(),frame=0,lastVideo=-1;
   const prev={};
+  let seenHands=0,seenFace=false;
   $('center').hidden=false;
   $('center').onclick=()=>neutral=headX;
 
@@ -93,6 +95,7 @@ function game(THREE,hands,face){
     lastVideo=cam.currentTime;
     if(frame++%3===0){
       const f=face.detectForVideo(cam,now).faceLandmarks[0];
+      seenFace=!!f;
       if(!f){turn=0;return}
       headX=(f[1].x-(f[234].x+f[454].x)/2)/Math.abs(f[454].x-f[234].x);
       if(neutral===null)neutral=headX;
@@ -102,11 +105,12 @@ function game(THREE,hands,face){
     }else{
       const r=hands.detectForVideo(cam,now);
       let strong=0;
+      seenHands=r.landmarks.length;
       r.landmarks.forEach((h,i)=>{
         const id=r.handednesses[i][0].categoryName,y=h[9].y,p=prev[id];
         if(p&&now-p.t<300){
           const v=(y-p.y)/((now-p.t)/1000);
-          if(v>.35){speed=Math.min(speed+(y-p.y)*14,7);if(v>1.4)strong++}
+          if(v>.2){speed=Math.min(speed+(y-p.y)*14,7);if(v>1.4)strong++}
         }
         prev[id]={y,t:now};
       });
@@ -144,7 +148,7 @@ function game(THREE,hands,face){
       g.rotation.y+=dt*2;
       if(g.visible&&Math.hypot(g.position.x-me.x,g.position.z-me.z)<1.2){g.visible=false;score++}
     });
-    hud.textContent=`Crystals ${score}/5`+(dist<8?'  It is close!':'');
+    hud.textContent=`Crystals ${score}/5`+(dist<8?'  It is close!':'')+` | Hands ${seenHands} | Face ${seenFace?'yes':'no'} | Speed ${speed.toFixed(1)}`;
     gl.render(scene,view);
     if(score===5)end('You escaped with all 5 crystals!');
     else if(dist<1)end('It caught you. You found '+score+' of 5.');
