@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Deep Ape</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#05080a;color:#d8e6df;font:16px system-ui,sans-serif;touch-action:none}
+canvas{display:block}
+#cam{position:fixed;right:8px;top:8px;width:120px;transform:scaleX(-1);border:1px solid #456;opacity:.8}
+#hud{position:fixed;left:12px;top:10px;text-shadow:0 1px 3px #000}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#05080af2;text-align:center;padding:16px;overflow:auto}
+h1{margin:0;color:#ff5a48;font-size:40px}
+p{max-width:420px;line-height:1.4}
+button{font:inherit;padding:12px 24px;background:#ff5a48;color:#140402;border:0;border-radius:6px}
+#center{position:fixed;left:8px;bottom:8px}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<div id="hud"></div>
+<button id="center" hidden>Center my head</button>
+<div id="menu">
+  <h1>Deep Ape</h1>
+  <p id="msg">Turn your phone sideways and prop it up. Keep your face and both hands in view.<br><br>Swing your hands <b>down</b> to move. Swing both hard to lunge. Turn your head left or right to turn. Find 5 green crystals before the thing finds you.</p>
+  <button id="start">Start</button>
+</div>
+<script type="module">
+const $=id=>document.getElementById(id);
+const msg=$('msg'),cam=$('cam'),hud=$('hud');
+$('start').onclick=async()=>{
+  $('start').hidden=true;
+  try{
+    msg.textContent='Loading (the first time can take a minute)...';
+    const THREE=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+    const V=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});
+    await cam.play();
+    const files=await V.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const base='https://storage.googleapis.com/mediapipe-models/';
+    const hands=await V.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:base+'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
+    const face=await V.FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:base+'face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'VIDEO',numFaces:1});
+    $('menu').style.display='none';
+    game(THREE,hands,face);
+  }catch(e){
+    msg.textContent='It could not start: '+e.message+'. Open this from an https link in Chrome or Safari and allow the camera.';
+    $('start').hidden=false;
+  }
+};
+
+function game(THREE,hands,face){
+  const scene=new THREE.Scene();
+  scene.fog=new THREE.Fog(0x05080a,4,24);
+  scene.background=new THREE.Color(0x05080a);
+  const view=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,60);
+  view.rotation.order='YXZ';
+  const gl=new THREE.WebGLRenderer();
+  gl.setPixelRatio(Math.min(devicePixelRatio,1.5));
+  gl.setSize(innerWidth,innerHeight);
+  document.body.prepend(gl.domElement);
+  onresize=()=>{view.aspect=innerWidth/innerHeight;view.updateProjectionMatrix();gl.setSize(innerWidth,innerHeight)};
+  const lamp=new THREE.PointLight(0xcfe8ff,25,20);
+  scene.add(view,new THREE.AmbientLight(0x334455,.8),lamp);
+
+  function mesh(geo,color,x,y,z,glow){
+    const m=new THREE.Mesh(geo,glow?new THREE.MeshBasicMaterial({color}):new THREE.MeshLambertMaterial({color}));
+    m.position.set(x,y,z);scene.add(m);return m;
+  }
+  mesh(new THREE.BoxGeometry(40,.2,40),0x26332f,0,-.1,0);
+  const walls=[];
+  function wall(x,z,w,d){mesh(new THREE.BoxGeometry(w,3,d),0x46564f,x,1.5,z);walls.push({x,z,w:w/2,d:d/2})}
+  wall(0,-20,40,1);wall(0,20,40,1);wall(-20,0,1,40);wall(20,0,1,40);
+  [[-10,-10,8,1],[8,-12,1,8],[12,4,8,1],[-12,6,1,10],[0,-5,6,1],[2,11,1,7],[-5,3,4,4],[13,13,3,3]].forEach(a=>wall(...a));
+
+  const gems=[[-15,-15],[15,-15],[16,9],[-16,14],[6,16]].map(([x,z])=>mesh(new THREE.OctahedronGeometry(.4),0x52ffa8,x,1,z,true));
+  const beast=mesh(new THREE.BoxGeometry(1.2,2.2,.8),0x140808,0,1.1,-17);
+  for(const x of[-.25,.25]){
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(.1),new THREE.MeshBasicMaterial({color:0xff2211,fog:false}));
+    eye.position.set(x,.7,.45);beast.add(eye);
+  }
+
+  const hit=(x,z,r)=>walls.some(w=>Math.abs(x-w.x)<w.w+r&&Math.abs(z-w.z)<w.d+r);
+  function slide(p,dx,dz,r){if(!hit(p.x+dx,p.z,r))p.x+=dx;if(!hit(p.x,p.z+dz,r))p.z+=dz}
+
+  const me=new THREE.Vector3(0,0,15);
+  let speed=0,yaw=0,turn=0,neutral=null,headX=0,score=0,time=0,over=false,last=performance.now(),frame=0,lastVideo=-1;
+  const prev={};
+  $('center').hidden=false;
+  $('center').onclick=()=>neutral=headX;
+
+  function track(now){
+    if(cam.currentTime===lastVideo)return;
+    lastVideo=cam.currentTime;
+    if(frame++%3===0){
+      const f=face.detectForVideo(cam,now).faceLandmarks[0];
+      if(!f){turn=0;return}
+      headX=(f[1].x-(f[234].x+f[454].x)/2)/Math.abs(f[454].x-f[234].x);
+      if(neutral===null)neutral=headX;
+      const off=headX-neutral;
+      // Small head wobble is ignored; further turn = faster
+      turn=Math.sign(off)*Math.min(Math.max(Math.abs(off)-.06,0)*7,2.6);
+    }else{
+      const r=hands.detectForVideo(cam,now);
+      let strong=0;
+      r.landmarks.forEach((h,i)=>{
+        const id=r.handednesses[i][0].categoryName,y=h[9].y,p=prev[id];
+        if(p&&now-p.t<300){
+          const v=(y-p.y)/((now-p.t)/1000);
+          if(v>.35){speed=Math.min(speed+(y-p.y)*14,7);if(v>1.4)strong++}
+        }
+        prev[id]={y,t:now};
+      });
+      if(strong===2)speed=9;
+    }
+  }
+
+  function end(text){
+    over=true;
+    $('menu').style.display='flex';
+    msg.textContent=text;
+    $('start').textContent='Play again';$('start').hidden=false;
+    $('start').onclick=()=>location.reload();
+  }
+
+  gl.setAnimationLoop(now=>{
+    if(over)return;
+    const dt=Math.min((now-last)/1000,.05);last=now;time+=dt;
+    track(now);
+    yaw+=turn*dt;
+    slide(me,-Math.sin(yaw)*speed*dt,-Math.cos(yaw)*speed*dt,.4);
+    speed*=Math.pow(.25,dt);
+    view.position.set(me.x,1.3+Math.sin(time*9)*Math.min(speed,5)*.015,me.z);
+    view.rotation.y=yaw;
+    lamp.position.copy(view.position);
+
+    const dx=me.x-beast.position.x,dz=me.z-beast.position.z,dist=Math.hypot(dx,dz);
+    if(time>10){
+      const s=(1.1+score*.25)*dt;
+      // The beast phases through walls so it never gets stuck
+      beast.position.x+=dx/dist*s;beast.position.z+=dz/dist*s;
+      beast.rotation.y=Math.atan2(dx,dz);
+    }
+    gems.forEach(g=>{
+      g.rotation.y+=dt*2;
+      if(g.visible&&Math.hypot(g.position.x-me.x,g.position.z-me.z)<1.2){g.visible=false;score++}
+    });
+    hud.textContent=`Crystals ${score}/5`+(dist<8?'  It is close!':'');
+    gl.render(scene,view);
+    if(score===5)end('You escaped with all 5 crystals!');
+    else if(dist<1)end('It caught you. You found '+score+' of 5.');
+  });
+}
+</script>
+</body>
+</html>
