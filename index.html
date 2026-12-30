@@ -118,7 +118,7 @@ function game(T,pose){
     lastVideo=cam.currentTime;
     const r=pose.detectForVideo(cam,now),p=r.landmarks[0],w=r.worldLandmarks[0];
     seen=!!p;
-    if(!p){turn=0;for(const a of arms){a.gu.copy(a.restU);a.gf.copy(a.restF)}return}
+    if(!p){turn=0;return}
     const W=cam.videoWidth,H=cam.videoHeight;
     // Ear line shows which way is level, even if the camera is sideways
     const ex=(p[7].x-p[8].x)*W,ey=(p[7].y-p[8].y)*H,el=Math.hypot(ex,ey)||1,c=ex/el,n=ey/el;
@@ -133,13 +133,13 @@ function game(T,pose){
     };
     for(const a of arms){
       const[s,e,h]=a.ids;
-      if(p[e].visibility<.4||p[h].visibility<.3){a.gu.copy(a.restU);a.gf.copy(a.restF);continue}
-      a.gu.copy(dir(goalU,s,e));
-      a.gf.copy(dir(goalF,e,h));
+      if(p[e].visibility<.4||p[h].visibility<.3)continue;
+      a.gu.lerp(dir(goalU,s,e),.6).normalize();
+      a.gf.lerp(dir(goalF,e,h),.6).normalize();
     }
   }
 
-  const vel=new T.Vector3(),shift=new T.Vector3(),want=new T.Vector3();
+  const vel=new T.Vector3(),shift=new T.Vector3(),unused=0;
   const toWorld=(v,out)=>out.copy(v).applyAxisAngle(UP,yaw).add(ape.position);
   const free=(x,z)=>Math.hypot(x,z)<31&&!blocks.some(b=>Math.hypot(x-b.x,z-b.z)<b.r+.6);
   function move(dt){
@@ -147,14 +147,14 @@ function game(T,pose){
     shift.set(0,0,0);
     let touching=0;
     for(const a of arms){
-      a.u.lerp(a.gu,Math.min(dt*18,1)).normalize();
-      a.f.lerp(a.gf,Math.min(dt*18,1)).normalize();
+      a.u.lerp(a.gu,1-Math.exp(-14*dt)).normalize();
+      a.f.lerp(a.gf,1-Math.exp(-14*dt)).normalize();
       a.elbow.copy(a.shoulder).addScaledVector(a.u,1);
       a.wrist.copy(a.elbow).addScaledVector(a.f,1.05);
-      toWorld(a.wrist,want);
+      const want=toWorld(a.wrist,a.want||(a.want=new T.Vector3()));
       // Turning swings the grab point around with the body
       if(a.anchor)a.anchor.sub(ape.position).applyAxisAngle(UP,dyaw).add(ape.position);
-      if(a.anchor&&want.y>a.anchor.y+.15)a.anchor=null;
+      if(a.anchor&&want.y>a.anchor.y+.08)a.anchor=null;
       if(!a.anchor&&want.y<.2)a.anchor=new T.Vector3(want.x,.2,want.z);
       if(a.anchor){shift.add(tmp.subVectors(a.anchor,want));touching++}
     }
@@ -162,22 +162,24 @@ function game(T,pose){
       // Hand stays stuck to the floor, so the body moves instead
       shift.divideScalar(touching);
       if(Math.hypot(shift.x,shift.z)<.006){shift.x=shift.z=0}
-      vel.lerp(tmp.copy(shift).divideScalar(dt),.35).clampLength(0,8);
+      shift.x*=1.9;shift.z*=1.9;
+      vel.lerp(tmp.copy(shift).divideScalar(dt),.3).clampLength(0,11);
     }else{
       vel.y-=14*dt;
       // No hands on the ground: only a jump or fling keeps you moving
-      if(ape.position.y<=0){const k=Math.pow(.0005,dt);vel.x*=k;vel.z*=k}
+      if(ape.position.y<=0){const k=Math.pow(.04,dt);vel.x*=k;vel.z*=k}
       shift.copy(vel).multiplyScalar(dt);
     }
     const q=ape.position,nx=q.x+shift.x,nz=q.z+shift.z;
     if(free(nx,nz)){q.x=nx;q.z=nz}else{vel.x=vel.z=0;for(const a of arms)a.anchor=null}
     q.y=Math.min(Math.max(q.y+shift.y,0),3);
     if(q.y===0&&vel.y<0&&!touching)vel.y=0;
+    // Move each grab point along with the boosted push, so it cannot bounce back
+    for(const a of arms)if(a.anchor){a.anchor.x=a.want.x+shift.x;a.anchor.z=a.want.z+shift.z}
     ape.rotation.y=yaw;
     ape.updateMatrixWorld();
     for(const a of arms){
-      // Draw the hand at its grab point, never under the floor
-      if(a.anchor)ape.worldToLocal(a.wrist.copy(a.anchor));
+      // Never draw the hand under the floor
       a.wrist.y=Math.max(a.wrist.y,.2-q.y);
       bone(a.upper,a.shoulder,a.elbow,.23);
       bone(a.fore,a.elbow,a.wrist,.2);
