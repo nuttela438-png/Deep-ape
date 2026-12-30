@@ -5,209 +5,188 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Deep Ape</title>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#05080a;color:#d8e6df;font:16px system-ui,sans-serif;touch-action:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd3ff;font:16px system-ui,sans-serif;color:#123;touch-action:none}
 canvas{display:block}
-#cam{position:fixed;right:8px;top:8px;width:120px;transform:scaleX(-1);border:1px solid #456;opacity:.8}
-#hud{position:fixed;left:12px;top:10px;text-shadow:0 1px 3px #000}
-#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#05080af2;text-align:center;padding:16px;overflow:auto}
-h1{margin:0;color:#ff5a48;font-size:40px}
-p{max-width:420px;line-height:1.4}
-button{font:inherit;padding:12px 24px;background:#ff5a48;color:#140402;border:0;border-radius:6px}
-#center{position:fixed;left:8px;bottom:8px}
+#cam{position:fixed;right:8px;top:8px;width:100px;transform:scaleX(-1);border-radius:8px}
+#hud{position:fixed;left:10px;top:10px;right:120px;font-weight:700}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#bfe8ff;text-align:center;padding:16px}
+button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#ffb627}
+#bar{position:fixed;left:8px;bottom:8px;display:flex;gap:8px}
 </style>
 </head>
 <body>
 <video id="cam" playsinline muted></video>
 <div id="hud"></div>
-<button id="center" hidden>Center my head</button>
+<div id="bar" hidden><button id="center">Center head</button><button id="eyes">Change view</button></div>
 <div id="menu">
   <h1>Deep Ape</h1>
-  <p id="msg">Turn your phone sideways and prop it up. Keep your face and both hands in view.<br><br>Reach forward, then pull your hands <b>back</b> (or swing them down) to move. Swing both hard to lunge. Turn your head left or right to turn. Find 5 green crystals to escape.</p>
+  <p id="msg">Stand so the camera sees your head, elbows and hands. Bring your hands low, then pull them down and back to run. Turn your head to steer.</p>
   <button id="start">Start</button>
 </div>
 <script type="module">
-const $=id=>document.getElementById(id);
-const msg=$('msg'),cam=$('cam'),hud=$('hud');
+const $=id=>document.getElementById(id),cam=$('cam'),msg=$('msg');
 $('start').onclick=async()=>{
-  $('start').hidden=true;
+  $('start').hidden=true;msg.textContent='Loading...';
   try{
-    msg.textContent='Loading (the first time can take a minute)...';
-    const THREE=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+    const T=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
     const V=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
     cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});
     await cam.play();
     const files=await V.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    const base='https://storage.googleapis.com/mediapipe-models/';
-    const hands=await V.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:base+'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
-    const face=await V.FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:base+'face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'VIDEO',numFaces:1});
-    $('menu').style.display='none';
-    game(THREE,hands,face);
-  }catch(e){
-    msg.textContent='It could not start: '+e.message+'. Open this from an https link in Chrome or Safari and allow the camera.';
-    $('start').hidden=false;
-  }
+    const pose=await V.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1});
+    $('menu').style.display='none';$('bar').hidden=false;
+    game(T,pose);
+  }catch(e){msg.textContent='Could not start: '+e.message;$('start').hidden=false}
 };
 
-function game(THREE,hands,face){
-  const scene=new THREE.Scene();
-  scene.fog=new THREE.Fog(0x05080a,4,24);
-  scene.background=new THREE.Color(0x05080a);
-  const view=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,60);
-  view.rotation.order='YXZ';
-  const gl=new THREE.WebGLRenderer();
-  gl.setPixelRatio(Math.min(devicePixelRatio,1.5));
-  gl.setSize(innerWidth,innerHeight);
+function game(T,pose){
+  const scene=new T.Scene();
+  scene.background=new T.Color(0x8fd3ff);
+  scene.fog=new T.Fog(0x8fd3ff,25,70);
+  const view=new T.PerspectiveCamera(70,innerWidth/innerHeight,.1,100);
+  const gl=new T.WebGLRenderer({antialias:true});
+  gl.setPixelRatio(Math.min(devicePixelRatio,1.5));gl.setSize(innerWidth,innerHeight);
   document.body.prepend(gl.domElement);
   onresize=()=>{view.aspect=innerWidth/innerHeight;view.updateProjectionMatrix();gl.setSize(innerWidth,innerHeight)};
-  const lamp=new THREE.PointLight(0xcfe8ff,10,20);
-  scene.add(view,new THREE.AmbientLight(0x334455,.8),lamp);
+  const sun=new T.DirectionalLight(0xfff2cc,2);sun.position.set(5,10,3);
+  scene.add(new T.HemisphereLight(0xcceeff,0x55884a,2),sun);
 
-  function mesh(geo,color,x,y,z,glow){
-    const m=new THREE.Mesh(geo,glow?new THREE.MeshBasicMaterial({color}):new THREE.MeshLambertMaterial({color}));
-    m.position.set(x,y,z);scene.add(m);return m;
+  const mats={};
+  const mat=c=>mats[c]||(mats[c]=new T.MeshLambertMaterial({color:c}));
+  function add(parent,geo,c,x=0,y=0,z=0){const m=new T.Mesh(geo,mat(c));m.position.set(x,y,z);parent.add(m);return m}
+  const ball=r=>new T.SphereGeometry(r,14,10);
+
+  // Map: grass, path, trees, rocks
+  add(scene,new T.CylinderGeometry(32,32,.2,48),0x6fcf5a,0,-.1,0);
+  add(scene,new T.BoxGeometry(4,.02,44),0xe8c98a,0,.01,0);
+  const blocks=[];
+  for(let i=0;i<46;i++){
+    const a=i*2.4,d=6+(i*7.3)%23,x=Math.cos(a)*d,z=Math.sin(a)*d;
+    if(Math.abs(x)<3)continue;
+    if(i%4){
+      add(scene,new T.CylinderGeometry(.35,.5,3,8),0x8a5a33,x,1.5,z);
+      add(scene,ball(1.6),i%3?0x2f9e44:0x51b848,x,3.8,z);
+      blocks.push({x,z,r:.5});
+    }else{add(scene,new T.DodecahedronGeometry(1.1),0xa8b0bd,x,.6,z);blocks.push({x,z,r:1})}
   }
-  mesh(new THREE.BoxGeometry(40,.2,40),0x26332f,0,-.1,0);
-  scene.add(new THREE.GridHelper(40,40,0x7fa596,0x7fa596));
-  const walls=[];
-  function wall(x,z,w,d){mesh(new THREE.BoxGeometry(w,3,d),0x46564f,x,1.5,z);walls.push({x,z,w:w/2,d:d/2})}
-  wall(0,-20,40,1);wall(0,20,40,1);wall(-20,0,1,40);wall(20,0,1,40);
-  [[-10,-10,8,1],[8,-12,1,8],[12,4,8,1],[-12,6,1,10],[0,-5,6,1],[2,11,1,7],[-5,3,4,4],[13,13,3,3]].forEach(a=>wall(...a));
+  const gems=[[-12,-14],[14,-10],[10,13],[-16,8],[0,-24]].map(([x,z])=>add(scene,new T.OctahedronGeometry(.5),0xff4fd8,x,1.2,z));
 
-  const gems=[[-15,-15],[15,-15],[16,9],[-16,14],[6,16]].map(([x,z])=>mesh(new THREE.OctahedronGeometry(.4),0x52ffa8,x,1,z,true));
-  const hit=(x,z,r)=>walls.some(w=>Math.abs(x-w.x)<w.w+r&&Math.abs(z-w.z)<w.d+r);
-  function slide(p,dx,dz,r){if(!hit(p.x+dx,p.z,r))p.x+=dx;if(!hit(p.x,p.z+dz,r))p.z+=dz}
-
-  const fur=new THREE.MeshBasicMaterial({color:0x6b4a34,transparent:true,depthTest:false,fog:false});
-  const skin=new THREE.MeshBasicMaterial({color:0xa97c62,transparent:true,depthTest:false,fog:false});
-  const arms=[-1,1].map(side=>{
-    const part=(geo,mat,order)=>{const m=new THREE.Mesh(geo,mat);m.renderOrder=order;return m};
-    const upper=part(new THREE.CylinderGeometry(.11,.15,1,10),fur,1);
-    const fore=part(new THREE.CylinderGeometry(.14,.11,1,10),fur,1);
-    const hand=new THREE.Group();
-    const palm=part(new THREE.SphereGeometry(.17,12,8),skin,2);
-    palm.scale.z=.6;hand.add(palm);
-    for(let i=0;i<4;i++){
-      const finger=part(new THREE.CylinderGeometry(.038,.045,.2,8),skin,2);
-      finger.position.set((i-1.5)*.08,.2,0);hand.add(finger);
-    }
-    view.add(upper,fore,hand);
-    const rest=new THREE.Vector3(side*.45,-.65,-1.5);
-    hand.position.copy(rest);
-    return{upper,fore,hand,side,rest,goal:rest.clone(),tilt:0,seen:-1e4};
+  // Gorilla: body plus a rig of shoulder, elbow and wrist joints
+  const ape=new T.Group();scene.add(ape);
+  const FUR=0x5b4a8a,SKIN=0xf0b48a;
+  const body=new T.Group();ape.add(body);
+  add(body,ball(.65),FUR,0,1.45,0).scale.set(1.15,1.1,.85);
+  add(body,ball(.4),FUR,0,.9,.1);
+  const head=new T.Group();head.position.set(0,2.25,-.15);body.add(head);
+  add(head,ball(.4),FUR);
+  add(head,ball(.27),SKIN,0,-.08,-.24);
+  for(const s of[-1,1]){
+    add(head,ball(.06),0x111111,s*.11,.03,-.49);
+    add(head,ball(.12),SKIN,s*.4,.05,0);
+    const leg=add(body,new T.CylinderGeometry(.19,.16,.8,10),FUR,s*.32,.5,.1);leg.rotation.z=s*.15;
+    add(body,ball(.2),SKIN,s*.4,.12,-.02).scale.set(1,.6,1.5);
+  }
+  const unit=new T.CylinderGeometry(.8,1,1,10),UP=new T.Vector3(0,1,0),tmp=new T.Vector3();
+  function bone(m,a,b,r){
+    tmp.subVectors(b,a);
+    m.position.copy(a).addScaledVector(tmp,.5);
+    m.scale.set(r,tmp.length(),r);
+    m.quaternion.setFromUnitVectors(UP,tmp.normalize());
+  }
+  const arms=[[-1,11,13,15],[1,12,14,16]].map(([s,...ids])=>{
+    const a={s,ids,shoulder:new T.Vector3(s*.7,1.8,0),elbow:new T.Vector3(),wrist:new T.Vector3(),old:null,
+      u:new T.Vector3(s*.3,-1,0).normalize(),f:new T.Vector3(0,-1,-.3).normalize(),
+      upper:add(ape,unit,FUR),fore:add(ape,unit,FUR),joint:add(ape,ball(.2),FUR),hand:new T.Group()};
+    add(ape,ball(.3),FUR).position.copy(a.shoulder);
+    ape.add(a.hand);
+    add(a.hand,ball(.23),SKIN).scale.set(1,1,.6);
+    for(let i=0;i<4;i++)add(a.hand,new T.CylinderGeometry(.05,.06,.26,8),SKIN,(i-1.5)*.11,.24,0);
+    add(a.hand,new T.CylinderGeometry(.05,.07,.22,8),SKIN,-s*.24,.05,0).rotation.z=s*.9;
+    return a;
   });
-  const UP=new THREE.Vector3(0,1,0),limb=new THREE.Vector3(),shoulder=new THREE.Vector3();
-  let nose={x:.5,y:.4},faceSize=.15;
-  const elbow=new THREE.Vector3();
-  function bone(m,from,to){
-    limb.subVectors(to,from);
-    m.position.copy(from).addScaledVector(limb,.5);
-    m.scale.y=limb.length();
-    m.quaternion.setFromUnitVectors(UP,limb.normalize());
-  }
-  function moveArms(now){
-    arms.forEach(a=>{
-      const live=now-a.seen<600;
-      a.hand.position.lerp(live?a.goal:a.rest,.45);
-      a.hand.rotation.z=live?a.tilt:0;
-      shoulder.set(a.side*.55,-.8,-.4);
-      elbow.addVectors(shoulder,a.hand.position).multiplyScalar(.5);
-      elbow.x+=a.side*.25;elbow.y-=.2;
-      bone(a.upper,shoulder,elbow);
-      bone(a.fore,elbow,a.hand.position);
-    });
-  }
 
-  const me=new THREE.Vector3(0,0,15);
-  let speed=0,yaw=0,turn=0,neutral=null,headX=0,score=0,time=0,over=false,last=performance.now(),frame=0,lastVideo=-1;
-  const prev={};
-  let seenHands=0,seenFace=false,down={x:0,y:1};
-  $('center').hidden=false;
+  let yaw=0,turn=0,speed=0,vy=0,neutral=null,headX=0,score=0,seen=false,lastVideo=-1,last=performance.now(),first=false;
+  ape.position.set(0,0,18);
   $('center').onclick=()=>neutral=headX;
+  $('eyes').onclick=()=>first=!first;
+  const goalU=new T.Vector3(),goalF=new T.Vector3();
 
   function track(now){
     if(cam.currentTime===lastVideo)return;
     lastVideo=cam.currentTime;
-    if(frame++%3===0){
-      const f=face.detectForVideo(cam,now).faceLandmarks[0];
-      seenFace=!!f;
-      if(!f){turn=0;return}
-      const W=cam.videoWidth,H=cam.videoHeight;
-      // Follow the face's own directions, so a sideways camera still works
-      const ax=(f[454].x-f[234].x)*W,ay=(f[454].y-f[234].y)*H,w=Math.hypot(ax,ay);
-      headX=((f[1].x-(f[234].x+f[454].x)/2)*W*ax+(f[1].y-(f[234].y+f[454].y)/2)*H*ay)/(w*w);
-      const bx=(f[152].x-f[10].x)*W,by=(f[152].y-f[10].y)*H,h=Math.hypot(bx,by);
-      down={x:bx/h,y:by/h};
-      nose=f[1];
-      faceSize=h/cam.videoHeight;
-      if(neutral===null)neutral=headX;
-      const off=headX-neutral;
-      // Small head wobble is ignored; further turn = faster
-      turn=Math.sign(off)*Math.min(Math.max(Math.abs(off)-.06,0)*7,2.6);
-    }else{
-      const r=hands.detectForVideo(cam,now);
-      let strong=0;
-      seenHands=r.landmarks.length;
-      r.landmarks.forEach((h,i)=>{
-        const id=r.handednesses[i][0].categoryName,y=(h[9].x*cam.videoWidth*down.x+h[9].y*cam.videoHeight*down.y)/cam.videoHeight,p=prev[id];
-        if(p&&now-p.t<300){
-          const v=(y-p.y)/((now-p.t)/1000);
-          if(v>.2){speed=Math.min(speed+(y-p.y)*14,7);if(v>1.4)strong++}
-        }
-        prev[id]={y,t:now};
-        // Place the game hand where the real one is, relative to your face
-        const W=cam.videoWidth,H=cam.videoHeight;
-        const dx=(h[9].x-nose.x)*W/H,dy=h[9].y-nose.y;
-        const a=arms[id==='Left'?1:0];
-        // Hand size compared with face size tells how far forward it reaches
-        const size=Math.hypot((h[9].x-h[0].x)*W/H,h[9].y-h[0].y)/faceSize;
-        const reach=Math.min(Math.max((size-.6)*1.2,-.3),.8);
-        const narrow=Math.min(view.aspect,1);
-        const old=a.goal.clone(),live=now-a.seen<300;
-        a.goal.set(-(dx*down.y-dy*down.x)*1.8*narrow,.35-(dx*down.x+dy*down.y)*1.8,-1.5-reach);
-        const fx=(h[9].x-h[0].x)*W,fy=(h[9].y-h[0].y)*H;
-        a.tilt=Math.atan2(fx*down.y-fy*down.x,-(fx*down.x+fy*down.y));
-        // Below this height the hand is planted on the ground
-        const planted=a.goal.y<-.2;
-        a.goal.y=Math.max(a.goal.y,-.75);
-        while(a.goal.z<-.5&&hit(...(q=>[q.x,q.z])(view.localToWorld(a.goal.clone())),.15))a.goal.z+=.1;
-        // A planted hand pushes the body the opposite way to its motion
-        if(live&&planted){
-          const push=Math.max(a.goal.z-old.z,0)+Math.max(old.y-a.goal.y,0)*.6;
-          if(push>.03)speed=Math.min(speed+push*6,7);
-        }
-        a.seen=now;
-      });
-      if(strong===2)speed=9;
+    const r=pose.detectForVideo(cam,now),p=r.landmarks[0],w=r.worldLandmarks[0];
+    seen=!!p;
+    if(!p){turn=0;return}
+    const W=cam.videoWidth,H=cam.videoHeight;
+    // Ear line shows which way is level, even if the camera is sideways
+    const ex=(p[7].x-p[8].x)*W,ey=(p[7].y-p[8].y)*H,el=Math.hypot(ex,ey)||1,c=ex/el,n=ey/el;
+    headX=((p[0].x-(p[7].x+p[8].x)/2)*W*c+(p[0].y-(p[7].y+p[8].y)/2)*H*n)/el;
+    if(neutral===null)neutral=headX;
+    const off=headX-neutral;
+    turn=Math.sign(off)*Math.min(Math.max(Math.abs(off)-.12,0)*4,2.4);
+    // Body point to gorilla direction
+    const dir=(v,i,j)=>{
+      const x=w[j].x-w[i].x,y=w[j].y-w[i].y;
+      return v.set(-(x*c+y*n),-(y*c-x*n),w[j].z-w[i].z).normalize();
+    };
+    for(const a of arms){
+      const[s,e,h]=a.ids;
+      if(p[e].visibility<.4||p[h].visibility<.3)continue;
+      a.u.lerp(dir(goalU,s,e),.6).normalize();
+      a.f.lerp(dir(goalF,e,h),.6).normalize();
     }
   }
 
-  function end(text){
-    over=true;
-    $('menu').style.display='flex';
-    msg.textContent=text;
-    $('start').textContent='Play again';$('start').hidden=false;
-    $('start').onclick=()=>location.reload();
+  function move(dt){
+    let planted=0,pushes=0;
+    for(const a of arms){
+      a.elbow.copy(a.shoulder).addScaledVector(a.u,1);
+      a.wrist.copy(a.elbow).addScaledVector(a.f,1.05);
+      const touch=a.wrist.y<.55;
+      if(a.wrist.y<.2)a.wrist.y=.2;
+      // A hand on the ground drags the body the opposite way
+      if(touch&&a.old){
+        const push=Math.max(a.wrist.z-a.old.z,0)+Math.max(a.old.y-a.wrist.y,0)*.7;
+        planted++;
+        if(push>.02){speed=Math.min(speed+push*5,8);if(push>.25)pushes++}
+      }
+      a.old=(a.old||new T.Vector3()).copy(a.wrist);
+      bone(a.upper,a.shoulder,a.elbow,.23);
+      bone(a.fore,a.elbow,a.wrist,.2);
+      a.joint.position.copy(a.elbow);
+      a.hand.position.copy(a.wrist);
+      a.hand.quaternion.setFromUnitVectors(UP,a.f);
+    }
+    if(pushes===2&&planted===2&&ape.position.y===0)vy=5;
+    vy-=12*dt;
+    ape.position.y=Math.max(ape.position.y+vy*dt,0);
+    if(!ape.position.y)vy=0;
+    yaw+=turn*dt;
+    const nx=ape.position.x-Math.sin(yaw)*speed*dt,nz=ape.position.z-Math.cos(yaw)*speed*dt;
+    if(Math.hypot(nx,nz)<31&&!blocks.some(b=>Math.hypot(nx-b.x,nz-b.z)<b.r+.6)){ape.position.x=nx;ape.position.z=nz}
+    else speed=0;
+    speed*=Math.pow(.2,dt);
+    ape.rotation.y=yaw;
   }
 
   gl.setAnimationLoop(now=>{
-    if(over)return;
-    const dt=Math.min((now-last)/1000,.05);last=now;time+=dt;
-    track(now);
-    moveArms(now);
-    yaw+=turn*dt;
-    slide(me,-Math.sin(yaw)*speed*dt,-Math.cos(yaw)*speed*dt,.4);
-    speed*=Math.pow(.25,dt);
-    view.position.set(me.x,1.3+Math.sin(time*9)*Math.min(speed,5)*.015,me.z);
-    view.rotation.y=yaw;
-    lamp.position.copy(view.position);
-
+    const dt=Math.min((now-last)/1000,.05);last=now;
+    track(now);move(dt);
+    const sin=Math.sin(yaw),cos=Math.cos(yaw),q=ape.position;
+    head.visible=!first;
+    if(first){
+      view.position.set(q.x-sin*.5,q.y+2.3,q.z-cos*.5);
+      view.lookAt(q.x-sin*3,q.y+1.2,q.z-cos*3);
+    }else{
+      view.position.set(q.x+sin*4.3,q.y+3.6,q.z+cos*4.3);
+      view.lookAt(q.x-sin*1.5,q.y+1.1,q.z-cos*1.5);
+    }
     gems.forEach(g=>{
       g.rotation.y+=dt*2;
-      if(g.visible&&Math.hypot(g.position.x-me.x,g.position.z-me.z)<1.2){g.visible=false;score++}
+      if(g.visible&&Math.hypot(g.position.x-q.x,g.position.z-q.z)<1.4){g.visible=false;score++}
     });
-    hud.textContent=`Crystals ${score}/5`+` | Hands ${seenHands} | Face ${seenFace?'yes':'no'} | Speed ${speed.toFixed(1)}`;
+    $('hud').textContent=score===5?'You found all 5 gems!':`Gems ${score}/5 | ${seen?'I see you':'Step into view'}`;
     gl.render(scene,view);
-    if(score===5)end('You escaped with all 5 crystals!');
   });
 }
 </script>
