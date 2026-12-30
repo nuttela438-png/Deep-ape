@@ -20,7 +20,7 @@ button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#ff
 <div id="bar" hidden><button id="center">Center head</button><button id="eyes">Change view</button></div>
 <div id="menu">
   <h1>Deep Ape</h1>
-  <p id="msg">Stand so the camera sees your head, elbows and hands. Bring your hands low, then pull them down and back to run. Turn your head to steer.</p>
+  <p id="msg">Stand so the camera sees your head, elbows and hands. Reach forward and down until a hand touches the floor, then pull back to move. Push down hard to hop. Turn your head to steer.</p>
   <button id="start">Start</button>
 </div>
 <script type="module">
@@ -95,7 +95,9 @@ function game(T,pose){
   }
   const arms=[[-1,11,13,15],[1,12,14,16]].map(([s,...ids])=>{
     const a={s,ids,shoulder:new T.Vector3(s*.7,1.8,0),elbow:new T.Vector3(),wrist:new T.Vector3(),old:null,
-      u:new T.Vector3(s*.3,-1,0).normalize(),f:new T.Vector3(0,-1,-.3).normalize(),
+      u:new T.Vector3(s*.5,-.8,-.2).normalize(),f:new T.Vector3(0,0,-1),
+      gu:new T.Vector3(s*.5,-.8,-.2).normalize(),gf:new T.Vector3(0,0,-1),
+      restU:new T.Vector3(s*.5,-.8,-.2).normalize(),restF:new T.Vector3(0,0,-1),anchor:null,
       upper:add(ape,unit,FUR),fore:add(ape,unit,FUR),joint:add(ape,ball(.2),FUR),hand:new T.Group()};
     add(ape,ball(.3),FUR).position.copy(a.shoulder);
     ape.add(a.hand);
@@ -105,7 +107,7 @@ function game(T,pose){
     return a;
   });
 
-  let yaw=0,turn=0,speed=0,vy=0,neutral=null,headX=0,score=0,seen=false,lastVideo=-1,last=performance.now(),first=false;
+  let yaw=0,turn=0,neutral=null,headX=0,score=0,seen=false,lastVideo=-1,last=performance.now(),first=false;
   ape.position.set(0,0,18);
   $('center').onclick=()=>neutral=headX;
   $('eyes').onclick=()=>first=!first;
@@ -116,7 +118,7 @@ function game(T,pose){
     lastVideo=cam.currentTime;
     const r=pose.detectForVideo(cam,now),p=r.landmarks[0],w=r.worldLandmarks[0];
     seen=!!p;
-    if(!p){turn=0;return}
+    if(!p){turn=0;for(const a of arms){a.gu.copy(a.restU);a.gf.copy(a.restF)}return}
     const W=cam.videoWidth,H=cam.videoHeight;
     // Ear line shows which way is level, even if the camera is sideways
     const ex=(p[7].x-p[8].x)*W,ey=(p[7].y-p[8].y)*H,el=Math.hypot(ex,ey)||1,c=ex/el,n=ey/el;
@@ -131,42 +133,58 @@ function game(T,pose){
     };
     for(const a of arms){
       const[s,e,h]=a.ids;
-      if(p[e].visibility<.4||p[h].visibility<.3)continue;
-      a.u.lerp(dir(goalU,s,e),.6).normalize();
-      a.f.lerp(dir(goalF,e,h),.6).normalize();
+      if(p[e].visibility<.4||p[h].visibility<.3){a.gu.copy(a.restU);a.gf.copy(a.restF);continue}
+      a.gu.copy(dir(goalU,s,e));
+      a.gf.copy(dir(goalF,e,h));
     }
   }
 
+  const vel=new T.Vector3(),shift=new T.Vector3(),want=new T.Vector3();
+  const toWorld=(v,out)=>out.copy(v).applyAxisAngle(UP,yaw).add(ape.position);
+  const free=(x,z)=>Math.hypot(x,z)<31&&!blocks.some(b=>Math.hypot(x-b.x,z-b.z)<b.r+.6);
   function move(dt){
-    let planted=0,pushes=0;
+    const dyaw=turn*dt;yaw+=dyaw;
+    shift.set(0,0,0);
+    let touching=0;
     for(const a of arms){
+      a.u.lerp(a.gu,Math.min(dt*18,1)).normalize();
+      a.f.lerp(a.gf,Math.min(dt*18,1)).normalize();
       a.elbow.copy(a.shoulder).addScaledVector(a.u,1);
       a.wrist.copy(a.elbow).addScaledVector(a.f,1.05);
-      const touch=a.wrist.y<.55;
-      if(a.wrist.y<.2)a.wrist.y=.2;
-      // A hand on the ground drags the body the opposite way
-      if(touch&&a.old){
-        const push=Math.max(a.wrist.z-a.old.z,0)+Math.max(a.old.y-a.wrist.y,0)*.7;
-        planted++;
-        if(push>.02){speed=Math.min(speed+push*5,8);if(push>.25)pushes++}
-      }
-      a.old=(a.old||new T.Vector3()).copy(a.wrist);
+      toWorld(a.wrist,want);
+      // Turning swings the grab point around with the body
+      if(a.anchor)a.anchor.sub(ape.position).applyAxisAngle(UP,dyaw).add(ape.position);
+      if(a.anchor&&want.y>a.anchor.y+.15)a.anchor=null;
+      if(!a.anchor&&want.y<.2)a.anchor=new T.Vector3(want.x,.2,want.z);
+      if(a.anchor){shift.add(tmp.subVectors(a.anchor,want));touching++}
+    }
+    if(touching){
+      // Hand stays stuck to the floor, so the body moves instead
+      shift.divideScalar(touching);
+      if(Math.hypot(shift.x,shift.z)<.006){shift.x=shift.z=0}
+      vel.lerp(tmp.copy(shift).divideScalar(dt),.35).clampLength(0,8);
+    }else{
+      vel.y-=14*dt;
+      // No hands on the ground: only a jump or fling keeps you moving
+      if(ape.position.y<=0){const k=Math.pow(.0005,dt);vel.x*=k;vel.z*=k}
+      shift.copy(vel).multiplyScalar(dt);
+    }
+    const q=ape.position,nx=q.x+shift.x,nz=q.z+shift.z;
+    if(free(nx,nz)){q.x=nx;q.z=nz}else{vel.x=vel.z=0;for(const a of arms)a.anchor=null}
+    q.y=Math.min(Math.max(q.y+shift.y,0),3);
+    if(q.y===0&&vel.y<0&&!touching)vel.y=0;
+    ape.rotation.y=yaw;
+    ape.updateMatrixWorld();
+    for(const a of arms){
+      // Draw the hand at its grab point, never under the floor
+      if(a.anchor)ape.worldToLocal(a.wrist.copy(a.anchor));
+      a.wrist.y=Math.max(a.wrist.y,.2-q.y);
       bone(a.upper,a.shoulder,a.elbow,.23);
       bone(a.fore,a.elbow,a.wrist,.2);
       a.joint.position.copy(a.elbow);
       a.hand.position.copy(a.wrist);
       a.hand.quaternion.setFromUnitVectors(UP,a.f);
     }
-    if(pushes===2&&planted===2&&ape.position.y===0)vy=5;
-    vy-=12*dt;
-    ape.position.y=Math.max(ape.position.y+vy*dt,0);
-    if(!ape.position.y)vy=0;
-    yaw+=turn*dt;
-    const nx=ape.position.x-Math.sin(yaw)*speed*dt,nz=ape.position.z-Math.cos(yaw)*speed*dt;
-    if(Math.hypot(nx,nz)<31&&!blocks.some(b=>Math.hypot(nx-b.x,nz-b.z)<b.r+.6)){ape.position.x=nx;ape.position.z=nz}
-    else speed=0;
-    speed*=Math.pow(.2,dt);
-    ape.rotation.y=yaw;
   }
 
   gl.setAnimationLoop(now=>{
