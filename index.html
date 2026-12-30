@@ -66,15 +66,15 @@ function game(T,pose){
     if(i%4){
       add(scene,new T.CylinderGeometry(.35,.5,3,8),0x8a5a33,x,1.5,z);
       add(scene,ball(1.6),i%3?0x2f9e44:0x51b848,x,3.8,z);
-      blocks.push({x,z,r:.5});
-    }else{add(scene,new T.DodecahedronGeometry(1.1),0xa8b0bd,x,.6,z);blocks.push({x,z,r:1})}
+      blocks.push({x,z,r:.5,h:3});
+    }else{add(scene,new T.DodecahedronGeometry(1.1),0xa8b0bd,x,.6,z);blocks.push({x,z,r:1,h:1.6})}
   }
   const gems=[[-12,-14],[14,-10],[10,13],[-16,8],[0,-24]].map(([x,z])=>add(scene,new T.OctahedronGeometry(.5),0xff4fd8,x,1.2,z));
 
   // Gorilla: body plus a rig of shoulder, elbow and wrist joints
   const ape=new T.Group();scene.add(ape);
   const FUR=0x5b4a8a,SKIN=0xf0b48a;
-  const body=new T.Group();ape.add(body);
+  const body=new T.Group();ape.add(body);body.position.y=-.55;
   add(body,ball(.65),FUR,0,1.45,0).scale.set(1.15,1.1,.85);
   add(body,ball(.4),FUR,0,.9,.1);
   const head=new T.Group();head.position.set(0,2.25,-.15);body.add(head);
@@ -83,8 +83,6 @@ function game(T,pose){
   for(const s of[-1,1]){
     add(head,ball(.06),0x111111,s*.11,.03,-.49);
     add(head,ball(.12),SKIN,s*.4,.05,0);
-    const leg=add(body,new T.CylinderGeometry(.19,.16,.8,10),FUR,s*.32,.5,.1);leg.rotation.z=s*.15;
-    add(body,ball(.2),SKIN,s*.4,.12,-.02).scale.set(1,.6,1.5);
   }
   const unit=new T.CylinderGeometry(.8,1,1,10),UP=new T.Vector3(0,1,0),tmp=new T.Vector3();
   function bone(m,a,b,r){
@@ -94,7 +92,7 @@ function game(T,pose){
     m.quaternion.setFromUnitVectors(UP,tmp.normalize());
   }
   const arms=[[-1,11,13,15],[1,12,14,16]].map(([s,...ids])=>{
-    const a={s,ids,shoulder:new T.Vector3(s*.7,1.8,0),elbow:new T.Vector3(),wrist:new T.Vector3(),old:null,
+    const a={s,ids,shoulder:new T.Vector3(s*.7,1.25,0),elbow:new T.Vector3(),wrist:new T.Vector3(),old:null,
       u:new T.Vector3(s*.5,-.8,-.2).normalize(),f:new T.Vector3(0,0,-1),
       gu:new T.Vector3(s*.5,-.8,-.2).normalize(),gf:new T.Vector3(0,0,-1),
       restU:new T.Vector3(s*.5,-.8,-.2).normalize(),restF:new T.Vector3(0,0,-1),anchor:null,
@@ -129,7 +127,7 @@ function game(T,pose){
     // Body point to gorilla direction
     const dir=(v,i,j)=>{
       const x=w[j].x-w[i].x,y=w[j].y-w[i].y;
-      return v.set(-(x*c+y*n),-(y*c-x*n),w[j].z-w[i].z).normalize();
+      return v.set(-(x*c+y*n),-(y*c-x*n),(w[j].z-w[i].z)*1.5).normalize();
     };
     for(const a of arms){
       const[s,e,h]=a.ids;
@@ -141,11 +139,23 @@ function game(T,pose){
 
   const vel=new T.Vector3(),shift=new T.Vector3(),unused=0;
   const toWorld=(v,out)=>out.copy(v).applyAxisAngle(UP,yaw).add(ape.position);
-  const free=(x,z)=>Math.hypot(x,z)<31&&!blocks.some(b=>Math.hypot(x-b.x,z-b.z)<b.r+.6);
+  const free=(x,z,y)=>Math.hypot(x,z)<31&&!blocks.some(b=>y<b.h-.3&&Math.hypot(x-b.x,z-b.z)<b.r+.6);
+  const floorAt=(x,z,y)=>blocks.reduce((f,b)=>y>=b.h-.3&&Math.hypot(x-b.x,z-b.z)<b.r+.3?Math.max(f,b.h):f,0);
+  // Where a hand meets a surface: the point it grips and which way the surface faces
+  function contact(w){
+    for(const b of blocks){
+      const dx=w.x-b.x,dz=w.z-b.z,d=Math.hypot(dx,dz)||.01;
+      if(d>b.r+.1||w.y>b.h+.2)continue;
+      if(w.y>b.h-.35)return{at:new T.Vector3(w.x,b.h+.2,w.z),n:UP};
+      const n=new T.Vector3(dx/d,0,dz/d);
+      return{at:new T.Vector3(b.x+n.x*(b.r+.1),w.y,b.z+n.z*(b.r+.1)),n};
+    }
+    return w.y<.2?{at:new T.Vector3(w.x,.2,w.z),n:UP}:null;
+  }
   function move(dt){
     const dyaw=turn*dt;yaw+=dyaw;
     shift.set(0,0,0);
-    let touching=0;
+    let touching=0,drive=0;
     for(const a of arms){
       a.u.lerp(a.gu,1-Math.exp(-14*dt)).normalize();
       a.f.lerp(a.gf,1-Math.exp(-14*dt)).normalize();
@@ -154,26 +164,32 @@ function game(T,pose){
       const want=toWorld(a.wrist,a.want||(a.want=new T.Vector3()));
       // Turning swings the grab point around with the body
       if(a.anchor)a.anchor.sub(ape.position).applyAxisAngle(UP,dyaw).add(ape.position);
-      if(a.anchor&&want.y>a.anchor.y+.08)a.anchor=null;
-      if(!a.anchor&&want.y<.2)a.anchor=new T.Vector3(want.x,.2,want.z);
-      if(a.anchor){shift.add(tmp.subVectors(a.anchor,want));touching++}
+      if(a.anchor&&tmp.subVectors(want,a.anchor).dot(a.n)>.08)a.anchor=null;
+      if(!a.anchor){const c=contact(want);if(c){a.anchor=c.at;a.n=c.n}}
+      if(a.anchor){
+        shift.add(tmp.subVectors(a.anchor,want));touching++;
+        drive+=Math.max((a.py??a.wrist.y)-a.wrist.y,0);
+      }
+      a.py=a.wrist.y;
     }
     if(touching){
       // Hand stays stuck to the floor, so the body moves instead
       shift.divideScalar(touching);
-      if(Math.hypot(shift.x,shift.z)<.006){shift.x=shift.z=0}
+      if(Math.hypot(shift.x,shift.z)<.003){shift.x=shift.z=0}
       shift.x*=1.9;shift.z*=1.9;
+      if(drive>.004){shift.x-=Math.sin(yaw)*drive*.9;shift.z-=Math.cos(yaw)*drive*.9}
       vel.lerp(tmp.copy(shift).divideScalar(dt),.3).clampLength(0,11);
     }else{
       vel.y-=14*dt;
       // No hands on the ground: only a jump or fling keeps you moving
-      if(ape.position.y<=0){const k=Math.pow(.04,dt);vel.x*=k;vel.z*=k}
+      if(ape.position.y<=floorAt(ape.position.x,ape.position.z,ape.position.y)){const k=Math.pow(.04,dt);vel.x*=k;vel.z*=k}
       shift.copy(vel).multiplyScalar(dt);
     }
     const q=ape.position,nx=q.x+shift.x,nz=q.z+shift.z;
-    if(free(nx,nz)){q.x=nx;q.z=nz}else{vel.x=vel.z=0;for(const a of arms)a.anchor=null}
-    q.y=Math.min(Math.max(q.y+shift.y,0),3);
-    if(q.y===0&&vel.y<0&&!touching)vel.y=0;
+    if(free(nx,nz,q.y)){q.x=nx;q.z=nz}else{vel.x=vel.z=0;for(const a of arms)a.anchor=null}
+    const ground=floorAt(q.x,q.z,q.y);
+    q.y=Math.min(Math.max(q.y+shift.y,ground),6);
+    if(q.y===ground&&vel.y<0&&!touching)vel.y=0;
     // Move each grab point along with the boosted push, so it cannot bounce back
     for(const a of arms)if(a.anchor){a.anchor.x=a.want.x+shift.x;a.anchor.z=a.want.z+shift.z}
     ape.rotation.y=yaw;
@@ -195,11 +211,11 @@ function game(T,pose){
     const sin=Math.sin(yaw),cos=Math.cos(yaw),q=ape.position;
     head.visible=!first;
     if(first){
-      view.position.set(q.x-sin*.5,q.y+2.3,q.z-cos*.5);
-      view.lookAt(q.x-sin*3,q.y+1.2,q.z-cos*3);
+      view.position.set(q.x-sin*.5,q.y+1.8,q.z-cos*.5);
+      view.lookAt(q.x-sin*3,q.y+.7,q.z-cos*3);
     }else{
-      view.position.set(q.x+sin*4.3,q.y+3.6,q.z+cos*4.3);
-      view.lookAt(q.x-sin*1.5,q.y+1.1,q.z-cos*1.5);
+      view.position.set(q.x+sin*4.3,q.y+3,q.z+cos*4.3);
+      view.lookAt(q.x-sin*1.5,q.y+.7,q.z-cos*1.5);
     }
     gems.forEach(g=>{
       g.rotation.y+=dt*2;
